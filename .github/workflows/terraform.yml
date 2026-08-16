@@ -1,0 +1,86 @@
+name: Terraform infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        required: true
+        type: choice
+        options:
+          - dev
+          - stage
+          - prod
+      command:
+        description: Run plan or plan and apply
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: Terraform ${{ inputs.command }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: Task2Advanced
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      DEPLOY_ENV: ${{ inputs.environment }}
+
+      AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_SECRET_KEY }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      YC_TOKEN: ${{ secrets.YC_TOKEN }}
+      TF_VAR_cloud_id: ${{ vars.YC_CLOUD_ID }}
+      TF_VAR_folder_id: ${{ vars.YC_FOLDER_ID }}
+      TF_VAR_subnet_id: ${{ vars.YC_SUBNET_ID }}
+      TF_VAR_boot_image_id: ${{ vars.YC_BOOT_IMAGE_ID }}
+      TF_VAR_ssh_public_key: ${{ secrets.VM_SSH_PUBLIC_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.8
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize remote backend
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=future20/${DEPLOY_ENV}/task2.tfstate"
+
+      - name: Validate configuration
+        run: terraform validate
+
+      - name: Create execution plan
+        run: |
+          terraform plan -input=false -lock-timeout=5m \
+            -var-file="envs/${DEPLOY_ENV}.tfvars" \
+            -out=tfplan
+
+      - name: Apply execution plan
+        if: inputs.command == 'apply'
+        run: terraform apply -input=false -lock-timeout=5m -auto-approve tfplan
